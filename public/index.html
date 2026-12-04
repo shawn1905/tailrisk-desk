@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TailRisk Desk — Solana LP & Execution Risk Desk (CoinGecko Onchain API)</title>
+  <meta name="description" content="Quantitative Solana LP planner, concentrated-liquidity IL stress tester, and on-chain swap execution slippage auditor powered by CoinGecko Onchain API." />
+  <style>
+    :root {
+      --bg: #080c14;
+      --panel: #101726;
+      --panel-2: #0c121f;
+      --border: #1e2c44;
+      --text: #e6eefb;
+      --muted: #8b9bb6;
+      --accent: #38bdf8;
+      --sol: #9945ff;
+      --green: #14f195;
+      --warn: #f59e0b;
+      --red: #f43f5e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 12% 0%, rgba(153,69,255,.12), transparent 36%),
+                  radial-gradient(circle at 88% 4%, rgba(20,241,149,.09), transparent 32%),
+                  var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 24px 20px 64px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+      padding-bottom: 18px; border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+      padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+    }
+    .pill.sol { border-color: rgba(153,69,255,.45); color: #c084fc; background: rgba(153,69,255,.12); }
+    .pill.cg { border-color: rgba(20,241,149,.4); color: var(--green); background: rgba(20,241,149,.1); }
+    .btn {
+      background: #172338; color: var(--text); border: 1px solid #2b3f63; border-radius: 8px;
+      padding: 8px 13px; font-size: 13px; font-weight: 600; cursor: pointer; transition: .15s;
+    }
+    .btn:hover { border-color: var(--accent); color: #fff; }
+    .btn.primary { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: transparent; color: #fff; }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
+    .controls {
+      margin-top: 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr auto; gap: 12px; align-items: end;
+    }
+    @media (max-width: 960px) { .controls { grid-template-columns: 1fr 1fr; } }
+    label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    input, select {
+      width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 13.5px; font-family: inherit;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--accent); }
+    .presets { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .presets span { font-size: 12px; color: var(--muted); }
+    .pool-strip {
+      margin-top: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px;
+    }
+    .pool-chip {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      cursor: pointer; transition: .15s; text-align: left;
+    }
+    .pool-chip:hover, .pool-chip.active { border-color: var(--green); background: #131f33; }
+    .pool-chip .title { font-weight: 700; font-size: 13.5px; color: #fff; display: flex; justify-content: space-between; gap: 6px; }
+    .pool-chip .meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+    .banner {
+      margin-top: 18px; border-radius: 12px; padding: 14px 16px; border: 1px solid var(--border);
+      background: var(--panel); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center;
+    }
+    .banner.PASS { border-color: rgba(20,241,149,.45); background: rgba(20,241,149,.07); }
+    .banner.CAUTION { border-color: rgba(245,158,11,.5); background: rgba(245,158,11,.08); }
+    .banner.AVOID { border-color: rgba(244,63,94,.55); background: rgba(244,63,94,.09); }
+    .verdict-badge {
+      font-family: var(--mono); font-size: 14px; font-weight: 800; padding: 4px 10px; border-radius: 6px;
+    }
+    .verdict-badge.PASS { background: rgba(20,241,149,.2); color: var(--green); }
+    .verdict-badge.CAUTION { background: rgba(245,158,11,.22); color: var(--warn); }
+    .verdict-badge.AVOID { background: rgba(244,63,94,.22); color: var(--red); }
+    .kpis {
+      margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px;
+    }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .kpi .k { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .kpi .v { font-size: 22px; font-weight: 800; font-family: var(--mono); margin-top: 4px; }
+    .kpi .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .warn { color: var(--warn); }
+    .grid-2 { margin-top: 16px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+    .card h2 span { font-size: 12px; color: var(--muted); font-weight: 500; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-family: var(--mono); }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    tr:hover td { background: rgba(56,189,248,.05); }
+    .flags { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+    .flags li { font-size: 12.5px; padding: 6px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
+    .flags li.CRITICAL { border-color: rgba(244,63,94,.45); color: #fda4af; }
+    .flags li.WARN { border-color: rgba(245,158,11,.4); color: #fcd34d; }
+    .flags li.PASS { border-color: rgba(20,241,149,.35); color: #86efac; }
+    .chart-box { width: 100%; height: 220px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .status-line { margin-top: 12px; font-size: 13px; color: var(--muted); font-family: var(--mono); }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>TailRisk Desk <span class="pill sol">Solana</span> <span class="pill cg">CoinGecko Onchain API</span></h1>
+        <p>Quantitative LP Fee-vs-IL Backtester, Concentrated Liquidity Stress Matrix &amp; On-Chain Swap Slippage Auditor</p>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <button class="btn" id="walletBtn" onclick="connectSolanaWallet()">Connect Solana Wallet</button>
+        <a class="btn sm" href="/api/health" target="_blank">API Health</a>
+      </div>
+    </header>
+
+    <div class="controls">
+      <div>
+        <label>Search Solana Token or Pool</label>
+        <input id="searchInput" value="SOL" placeholder="e.g. SOL, JUP, BONK, RAY, WIF or pool address" />
+      </div>
+      <div>
+        <label>LP Position (USD)</label>
+        <input id="posInput" type="number" value="10000" min="100" step="500" />
+      </div>
+      <div>
+        <label>CLMM Range (±% | 0=Full)</label>
+        <input id="rangeInput" type="number" value="15" min="0" max="90" step="5" />
+      </div>
+      <div>
+        <label>Lookback Window</label>
+        <select id="hoursInput">
+          <option value="72">72 Hours (3d)</option>
+          <option value="168" selected>168 Hours (7d)</option>
+          <option value="336">336 Hours (14d)</option>
+        </select>
+      </div>
+      <div>
+        <label>Wallet Filter (Optional)</label>
+        <input id="walletInput" placeholder="Solana pubkey (audit fills)" />
+      </div>
+      <div>
+        <button class="btn primary" onclick="searchAndLoad()">Analyze</button>
+      </div>
+    </div>
+
+    <div class="presets">
+      <span>Quick Solana Markets:</span>
+      <button class="btn sm" onclick="quickSearch('SOL')">SOL / USDC</button>
+      <button class="btn sm" onclick="quickSearch('JUP')">JUP</button>
+      <button class="btn sm" onclick="quickSearch('RAY')">RAY</button>
+      <button class="btn sm" onclick="quickSearch('BONK')">BONK</button>
+      <button class="btn sm" onclick="quickSearch('WIF')">WIF</button>
+      <button class="btn sm" onclick="quickSearch('PENGU')">PENGU</button>
+    </div>
+
+    <div id="poolStrip" class="pool-strip"></div>
+    <div id="statusLine" class="status-line">Loading live Solana pools from CoinGecko Onchain API...</div>
+
+    <div id="dashboard" style="display:none;">
+      <div id="riskBanner" class="banner"></div>
+
+      <div class="kpis" id="kpiGrid"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Price Action &amp; CLMM Active Range <span id="chartMeta"></span></h2>
+          <div class="chart-box" id="priceChart"></div>
+          <ul class="flags" id="riskFlags"></ul>
+        </div>
+
+        <div class="card">
+          <h2>Tail-Risk Stress Matrix <span>Shock vs. Break-Even Fee Days</span></h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Shock</th><th>Price</th><th>Full IL</th><th>CLMM IL</th><th>In Range</th><th>IL ($)</th><th>BE Days</th></tr>
+              </thead>
+              <tbody id="stressBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Cross-DEX Peer Pool Comparison <span>Click any pool to switch</span></h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Pool</th><th>DEX</th><th>Fee</th><th>TVL</th><th>24h Vol</th><th>24h Fee APR</th></tr>
+              </thead>
+              <tbody id="peersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>On-Chain Execution &amp; Slippage Audit <span id="execSummary"></span></h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Side</th><th>Size ($)</th><th>Fill ($)</th><th>Bench ($)</th><th>Slip (bps)</th><th>Tx</th></tr>
+              </thead>
+              <tbody id="tradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <div>Built for <strong>Long Tail: CoinGecko API Hackathon on Solana</strong> (Trading &amp; Financial Markets Track) — Zero fabricated data; 100% live CoinGecko Onchain OHLCV, pools &amp; trades.</div>
+      <div>Deterministic math engine: <a href="/api/health" target="_blank">API Status</a></div>
+    </footer>
+  </div>
+
+  <script>
+    let currentPools = [];
+    let selectedPoolAddr = "";
+
+    const fmtUsd = (n) => {
+      if (!Number.isFinite(n)) return "$0";
+      const abs = Math.abs(n);
+      const sign = n < 0 ? "-" : "";
+      if (abs >= 1e9) return sign + "$" + (abs / 1e9).toFixed(2) + "B";
+      if (abs >= 1e6) return sign + "$" + (abs / 1e6).toFixed(2) + "M";
+      if (abs >= 1e3) return sign + "$" + (abs / 1e3).toFixed(1) + "k";
+      return sign + "$" + abs.toFixed(2);
+    };
+
+    const fmtPrice = (n) => {
+      if (!Number.isFinite(n) || n === 0) return "$0";
+      if (n >= 100) return "$" + n.toFixed(2);
+      if (n >= 1) return "$" + n.toFixed(4);
+      return "$" + n.toPrecision(4);
+    };
+
+    async function connectSolanaWallet() {
+      const provider = window.solana || window.solflare;
+      if (!provider) {
+        alert("No Solana wallet extension (Phantom / Solflare) detected. You can still paste any Solana address in the Wallet Filter box.");
+        return;
+      }
+      try {
+        const resp = await provider.connect();
+        const pk = resp.publicKey ? resp.publicKey.toString() : "";
+        if (pk) {
+          document.getElementById("walletBtn").textContent = pk.slice(0, 4) + "..." + pk.slice(-4);
+          document.getElementById("walletInput").value = pk;
+          if (selectedPoolAddr) analyzePool(selectedPoolAddr);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function quickSearch(sym) {
+      document.getElementById("searchInput").value = sym;
+      searchAndLoad();
+    }
+
+    async function searchAndLoad() {
+      const q = document.getElementById("searchInput").value.trim();
+      const status = document.getElementById("statusLine");
+      status.textContent = `Fetching live Solana pools for "${q || "trending"}" from CoinGecko Onchain API...`;
+      try {
+        // If user pasted a direct Solana pool address (32-44 base58 chars), analyze directly
+        if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q)) {
+          selectedPoolAddr = q;
+          await analyzePool(q);
+          return;
+        }
+        const res = await fetch(`/api/pools?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Pool search failed");
+        currentPools = data.pools || [];
+        renderPoolStrip();
+        if (currentPools.length > 0) {
+          selectedPoolAddr = currentPools[0].address;
+          await analyzePool(selectedPoolAddr);
+        } else {
+          status.textContent = "No Solana pools matched that query. Try SOL, JUP, RAY, BONK, or WIF.";
+        }
+      } catch (e) {
+        status.textContent = "Error: " + e.message;
+      }
+    }
+
+    function renderPoolStrip() {
+      const strip = document.getElementById("poolStrip");
+      strip.innerHTML = "";
+      currentPools.slice(0, 6).forEach((p) => {
+        const btn = document.createElement("button");
+        btn.className = "pool-chip" + (p.address === selectedPoolAddr ? " active" : "");
+        btn.onclick = () => { selectedPoolAddr = p.address; renderPoolStrip(); analyzePool(p.address); };
+        btn.innerHTML = `
+          <div class="title"><span>${p.name}</span><span style="color:var(--accent);font-size:11px;">${p.dex}</span></div>
+          <div class="meta">TVL ${fmtUsd(p.reserveUsd)} · 24h ${fmtUsd(p.volume24hUsd)} · ${(p.feeTierBps/100).toFixed(2)}%</div>
+        `;
+        strip.appendChild(btn);
+      });
+    }
+
+    async function analyzePool(addr) {
+      const status = document.getElementById("statusLine");
+      const posUsd = document.getElementById("posInput").value || "10000";
+      const rangePct = document.getElementById("rangeInput").value || "15";
+      const hours = document.getElementById("hoursInput").value || "168";
+      const wallet = document.getElementById("walletInput").value.trim();
+
+      status.textContent = `Running live OHLCV backtest, CLMM IL stress matrix & swap slippage audit on ${addr.slice(0, 8)}...`;
+      try {
+        const qs = new URLSearchParams({ pool: addr, positionUsd: posUsd, rangeWidthPct: rangePct, hours });
+        if (wallet) qs.set("wallet", wallet);
+        const res = await fetch(`/api/analyze?${qs.toString()}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Analysis failed");
+        renderDashboard(data);
+        status.textContent = `Live snapshot updated at ${new Date(data.generatedAt).toLocaleTimeString()} · ${data.simulation.candlesUsed} hourly CoinGecko OHLCV candles · ${data.executionAudit.tradesAnalyzed} real Solana swaps audited.`;
+      } catch (e) {
+        status.textContent = "Error: " + e.message;
+      }
+    }
+
+    function renderDashboard(data) {
+      document.getElementById("dashboard").style.display = "block";
+      const { pool, simulation: sim, executionAudit: exec, risk, peers, candles } = data;
+
+      // 1. Risk Banner
+      const banner = document.getElementById("riskBanner");
+      banner.className = "banner " + risk.verdict;
+      banner.innerHTML = `
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="verdict-badge ${risk.verdict}">${risk.verdict} · ${risk.score}/100</span>
+            <strong style="font-size:17px;">${pool.name}</strong>
+            <span class="pill">${pool.dex}</span>
+            <span class="pill">${(sim.feeTierBps/100).toFixed(2)}% fee</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-top:6px;font-family:var(--mono);">
+            Pool: <a href="https://solscan.io/account/${pool.address}" target="_blank">${pool.address}</a>
+            · TVL ${fmtUsd(pool.reserveUsd)} · 24h Vol ${fmtUsd(pool.volume24hUsd)} · Unique Traders ${pool.uniqueTraders24h}
+          </div>
+        </div>
+        <div style="text-align:right;font-family:var(--mono);">
+          <div style="font-size:20px;font-weight:800;">${fmtPrice(pool.priceUsd)}</div>
+          <div style="font-size:12px;" class="${pool.priceChange24hPct >= 0 ? 'pos' : 'neg'}">24h: ${pool.priceChange24hPct >= 0 ? '+' : ''}${pool.priceChange24hPct.toFixed(2)}%</div>
+        </div>
+      `;
+
+      // 2. KPI Grid
+      const kpis = [
+        { k: "Net LP vs HODL", v: `${sim.netVsHodlUsd >= 0 ? '+' : ''}${fmtUsd(sim.netVsHodlUsd)}`, s: `${sim.netVsHodlPct >= 0 ? '+' : ''}${sim.netVsHodlPct}% over ${sim.windowHours}h`, cls: sim.netVsHodlUsd >= 0 ? "pos" : "neg" },
+        { k: "Est. Fee APR", v: `${sim.estimatedFeeAprPct}%`, s: `Earned ${fmtUsd(sim.estimatedFeesUsd)} (${sim.capitalEfficiency}x cap eff.)`, cls: "pos" },
+        { k: "Impermanent Loss", v: `${sim.impermanentLossPct}%`, s: `${fmtUsd(sim.impermanentLossUsd)} · Fee/IL: ${sim.feeToIlRatio ?? '∞'}x`, cls: sim.impermanentLossUsd < 0 ? "neg" : "" },
+        { k: "Time In Range", v: `${sim.timeInRangePct}%`, s: sim.rangeWidthPct > 0 ? `[${fmtPrice(sim.lowerBound)}, ${fmtPrice(sim.upperBound)}]` : "Full Range [0, ∞)", cls: sim.timeInRangePct >= 70 ? "pos" : "warn" },
+        { k: "Realized Vol / Max DD", v: `${sim.realizedVolAnnualPct}%`, s: `Max Drawdown: -${sim.maxDrawdownPct}%`, cls: sim.realizedVolAnnualPct > 150 ? "neg" : "warn" },
+        { k: "VWAP Swap Slippage", v: `${exec.volumeWeightedSlippageBps} bps`, s: `p95: ${exec.p95SlippageBps} bps · Hidden: ${fmtUsd(exec.totalHiddenSlippageUsd)}`, cls: exec.volumeWeightedSlippageBps > 50 ? "neg" : "pos" },
+      ];
+      document.getElementById("kpiGrid").innerHTML = kpis.map((x) => `
+        <div class="kpi">
+          <div class="k">${x.k}</div>
+          <div class="v ${x.cls}">${x.v}</div>
+          <div class="s">${x.s}</div>
+        </div>
+      `).join("");
+
+      // 3. Risk Flags
+      document.getElementById("riskFlags").innerHTML = risk.flags.map((f) => `
+        <li class="${f.severity}"><strong>[${f.severity}]</strong> ${f.message}</li>
+      `).join("");
+
+      // 4. SVG Price + CLMM Range Chart
+      renderChart(candles, sim);
+
+      // 5. Stress Matrix
+      document.getElementById("stressBody").innerHTML = sim.stressMatrix.map((r) => `
+        <tr>
+          <td class="${r.shockPct < 0 ? 'neg' : 'pos'}">${r.shockPct > 0 ? '+' : ''}${r.shockPct}%</td>
+          <td>${fmtPrice(r.shockedPrice)}</td>
+          <td>${r.fullRangeIlPct}%</td>
+          <td class="neg">${r.clmmIlPct}%</td>
+          <td class="${r.inRangeAfterShock ? 'pos' : 'neg'}">${r.inRangeAfterShock ? 'YES' : 'OUT'}</td>
+          <td class="neg">${fmtUsd(r.clmmIlUsd)}</td>
+          <td>${r.breakEvenFeeDays !== null ? r.breakEvenFeeDays + 'd' : '—'}</td>
+        </tr>
+      `).join("");
+
+      // 6. Peer Pools
+      document.getElementById("peersBody").innerHTML = (peers || []).map((p) => `
+        <tr style="cursor:pointer;" onclick="selectedPoolAddr='${p.address}';analyzePool('${p.address}')">
+          <td>${p.address === pool.address ? '● ' : ''}${p.name}</td>
+          <td>${p.dex}</td>
+          <td>${(p.feeTierBps/100).toFixed(2)}%</td>
+          <td>${fmtUsd(p.reserveUsd)}</td>
+          <td>${fmtUsd(p.volume24hUsd)}</td>
+          <td class="pos">${p.estFeeApr24hPct}%</td>
+        </tr>
+      `).join("") || '<tr><td colspan="6" style="text-align:center;color:var(--muted);">No peer pools found</td></tr>';
+
+      // 7. Execution Audit Trades
+      document.getElementById("execSummary").textContent =
+        `${exec.tradesAnalyzed} swaps · Buy ${exec.buyRatioPct}% · Top Wallet ${exec.walletConcentrationPct}%`;
+      document.getElementById("tradesBody").innerHTML = (exec.trades || []).slice(0, 12).map((t) => `
+        <tr>
+          <td class="${t.kind === 'buy' ? 'pos' : 'neg'}">${t.kind.toUpperCase()}</td>
+          <td>${fmtUsd(t.volumeUsd)}</td>
+          <td>${fmtPrice(t.executionPriceUsd)}</td>
+          <td>${fmtPrice(t.benchmarkPriceUsd)}</td>
+          <td class="${t.slippageBps > 40 ? 'neg' : t.slippageBps < 0 ? 'pos' : ''}">${t.slippageBps}</td>
+          <td><a href="https://solscan.io/tx/${t.txHash}" target="_blank">${t.txHash.slice(0, 6)}…</a></td>
+        </tr>
+      `).join("") || '<tr><td colspan="6" style="text-align:center;color:var(--muted);">No matching swaps in recent pool history</td></tr>';
+    }
+
+    function renderChart(candles, sim) {
+      const box = document.getElementById("priceChart");
+      document.getElementById("chartMeta").textContent = `${candles.length}h CoinGecko OHLCV`;
+      if (!candles || candles.length < 2) {
+        box.innerHTML = '<div style="padding:70px;text-align:center;color:var(--muted);">Insufficient OHLCV candles</div>';
+        return;
+      }
+      const sorted = [...candles].sort((a, b) => a.ts - b.ts);
+      const closes = sorted.map((c) => c.close);
+      let minP = Math.min(...closes);
+      let maxP = Math.max(...closes);
+      if (sim.rangeWidthPct > 0) {
+        minP = Math.min(minP, sim.lowerBound);
+        maxP = Math.max(maxP, sim.upperBound);
+      }
+      const pad = (maxP - minP) * 0.1 || maxP * 0.05 || 1;
+      minP -= pad; maxP += pad;
+
+      const W = 560, H = 195;
+      const sx = (i) => (i / (sorted.length - 1)) * (W - 20) + 10;
+      const sy = (p) => H - 15 - ((p - minP) / (maxP - minP)) * (H - 30);
+
+      const pts = sorted.map((c, i) => `${sx(i).toFixed(1)},${sy(c.close).toFixed(1)}`).join(" ");
+      let bandSvg = "";
+      if (sim.rangeWidthPct > 0) {
+        const yTop = sy(sim.upperBound);
+        const yBot = sy(sim.lowerBound);
+        bandSvg = `
+          <rect x="10" y="${yTop.toFixed(1)}" width="${W-20}" height="${Math.max(2, yBot - yTop).toFixed(1)}" fill="rgba(20,241,149,0.10)" />
+          <line x1="10" y1="${yTop.toFixed(1)}" x2="${W-10}" y2="${yTop.toFixed(1)}" stroke="rgba(20,241,149,0.55)" stroke-dasharray="4 4" />
+          <line x1="10" y1="${yBot.toFixed(1)}" x2="${W-10}" y2="${yBot.toFixed(1)}" stroke="rgba(244,63,94,0.65)" stroke-dasharray="4 4" />
+        `;
+      }
+
+      box.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">
+          ${bandSvg}
+          <polyline fill="none" stroke="#38bdf8" stroke-width="2.2" points="${pts}" />
+          <text x="14" y="14" fill="#8b9bb6" font-size="11" font-family="monospace">High ${fmtPrice(Math.max(...closes))} · Low ${fmtPrice(Math.min(...closes))}</text>
+        </svg>
+      `;
+    }
+
+    // Auto-load SOL pools on startup
+    searchAndLoad();
+  </script>
+</body>
+</html>

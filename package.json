@@ -1,0 +1,19 @@
+{
+  "name": "tailrisk-desk",
+  "version": "1.0.0",
+  "description": "Quantitative Solana LP & Execution Risk Desk powered by CoinGecko Onchain API (Long Tail Hackathon — Trading & Financial Markets)",
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test tests/quant.test.ts",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx src/dev-server.ts"
+  },
+  "dependencies": {
+    "@vercel/node": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
