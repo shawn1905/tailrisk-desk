@@ -113,6 +113,51 @@ export interface RiskVerdict {
   flags: RiskFlag[];
 }
 
+export interface PerpTicker {
+  market: string;
+  symbol: string;
+  indexId: string;
+  price: number;
+  indexPrice: number;
+  basisPct: number;
+  fundingRate8hPct: number;
+  openInterestUsd: number;
+  volume24hUsd: number;
+}
+
+export interface PerpBasisRow extends PerpTicker {
+  basisBps: number;
+  annualizedFundingPct: number;
+  hedgeSignal: "SHORT_PERP_EARN" | "LONG_PERP_EARN" | "NEUTRAL";
+}
+
+export interface PerpBasisSummary {
+  asset: string;
+  venuesAnalyzed: number;
+  totalOpenInterestUsd: number;
+  weightedFundingAnnPct: number;
+  fundingSpreadAnnPct: number;
+  maxBasisBps: number;
+  divergenceAlert: boolean;
+  rows: PerpBasisRow[];
+}
+
+export interface RwaAssetRow {
+  ticker: string;
+  category: "Tokenized Stock" | "Tokenized ETF" | "Yield RWA" | "Tokenized Gold";
+  topPoolAddress: string;
+  topPoolName: string;
+  dex: string;
+  priceUsd: number;
+  medianPeerPriceUsd: number;
+  premiumDiscountBps: number;
+  reserveUsd: number;
+  volume24hUsd: number;
+  turnover24hPct: number;
+  poolCount: number;
+  liquidityStatus: "DEEP" | "MODERATE" | "THIN";
+}
+
 /** Infer DEX fee tier in basis points from pool name (e.g. "SOL / USDC 0.05%") or DEX/pair default. */
 export function inferFeeTierBps(poolName: string, dex: string): number {
   const m = poolName.match(/(\d+(?:\.\d+)?)\s*%/);
@@ -589,4 +634,105 @@ export function evaluatePoolRisk(
     hasCritical || score < 50 ? "AVOID" : score < 75 ? "CAUTION" : "PASS";
 
   return { verdict, score, flags };
+}
+
+/**
+ * Analyze perpetual futures funding rates and spot-perp basis across venues
+ * for delta-neutral LP hedging & cross-venue divergence detection.
+ * Assumes standard 8h funding interval (3 * 365 = 1095 periods/year).
+ */
+export function analyzePerpBasis(asset: string, tickers: PerpTicker[]): PerpBasisSummary {
+  const valid = tickers
+    .filter((t) => t.price > 0 && t.openInterestUsd > 0 && Number.isFinite(t.fundingRate8hPct))
+    .sort((a, b) => b.openInterestUsd - a.openInterestUsd)
+    .slice(0, 10);
+
+  const rows: PerpBasisRow[] = valid.map((t) => {
+    const basisBps =
+      t.indexPrice > 0
+        ? Number((((t.price - t.indexPrice) / t.indexPrice) * 10000).toFixed(1))
+        : Number((t.basisPct * 100).toFixed(1));
+    // CoinGecko funding_rate is already in percent per 8h (e.g. 0.01 = 0.01% per 8h)
+    const annualizedFundingPct = Number((t.fundingRate8hPct * 3 * 365).toFixed(2));
+    const hedgeSignal: PerpBasisRow["hedgeSignal"] =
+      annualizedFundingPct >= 10
+        ? "SHORT_PERP_EARN"
+        : annualizedFundingPct <= -10
+          ? "LONG_PERP_EARN"
+          : "NEUTRAL";
+    return { ...t, basisBps, annualizedFundingPct, hedgeSignal };
+  });
+
+  const totalOpenInterestUsd = rows.reduce((s, r) => s + r.openInterestUsd, 0);
+  const weightedFundingAnnPct =
+    totalOpenInterestUsd > 0
+      ? Number(
+          (
+            rows.reduce((s, r) => s + r.annualizedFundingPct * r.openInterestUsd, 0) /
+            totalOpenInterestUsd
+          ).toFixed(2),
+        )
+      : 0;
+
+  const annVals = rows.map((r) => r.annualizedFundingPct);
+  const fundingSpreadAnnPct =
+    annVals.length >= 2 ? Number((Math.max(...annVals) - Math.min(...annVals)).toFixed(2)) : 0;
+  const maxBasisBps =
+    rows.length > 0 ? Number(Math.max(...rows.map((r) => Math.abs(r.basisBps))).toFixed(1)) : 0;
+
+  return {
+    asset: asset.toUpperCase(),
+    venuesAnalyzed: rows.length,
+    totalOpenInterestUsd: Math.round(totalOpenInterestUsd),
+    weightedFundingAnnPct,
+    fundingSpreadAnnPct,
+    maxBasisBps,
+    divergenceAlert: fundingSpreadAnnPct >= 8 || maxBasisBps >= 35,
+    rows,
+  };
+}
+
+/**
+ * Compute Solana Tokenized Stock / RWA cross-pool reference spread & liquidity depth.
+ * Compares the deepest pool's spot price against the median across all active Solana pools
+ * for the same tokenized asset to surface on-chain pricing dispersion.
+ */
+export function analyzeRwaAsset(
+  ticker: string,
+  category: RwaAssetRow["category"],
+  pools: PoolSnapshot[],
+): RwaAssetRow | null {
+  const valid = pools
+    .filter((p) => p.priceUsd > 0 && p.reserveUsd > 1000)
+    .sort((a, b) => b.reserveUsd - a.reserveUsd);
+  if (valid.length === 0) return null;
+
+  const top = valid[0];
+  const prices = valid
+    .slice(0, 5)
+    .map((p) => p.priceUsd)
+    .sort((a, b) => a - b);
+  const medianPeerPriceUsd = prices[Math.floor(prices.length / 2)];
+  const rawSpread =
+    medianPeerPriceUsd > 0 ? ((top.priceUsd - medianPeerPriceUsd) / medianPeerPriceUsd) * 10000 : 0;
+  const premiumDiscountBps = Number(Math.max(-500, Math.min(500, rawSpread)).toFixed(1));
+  const turnover24hPct = top.reserveUsd > 0 ? Number(((top.volume24hUsd / top.reserveUsd) * 100).toFixed(1)) : 0;
+  const liquidityStatus: RwaAssetRow["liquidityStatus"] =
+    top.reserveUsd >= 500_000 ? "DEEP" : top.reserveUsd >= 100_000 ? "MODERATE" : "THIN";
+
+  return {
+    ticker,
+    category,
+    topPoolAddress: top.address,
+    topPoolName: top.name,
+    dex: top.dex,
+    priceUsd: Number(top.priceUsd.toPrecision(6)),
+    medianPeerPriceUsd: Number(medianPeerPriceUsd.toPrecision(6)),
+    premiumDiscountBps,
+    reserveUsd: Math.round(top.reserveUsd),
+    volume24hUsd: Math.round(top.volume24hUsd),
+    turnover24hPct,
+    poolCount: valid.length,
+    liquidityStatus,
+  };
 }

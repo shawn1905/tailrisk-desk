@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import healthHandler from "../api/health.js";
 import poolsHandler from "../api/pools.js";
 import analyzeHandler from "../api/analyze.js";
+import marketsIntelHandler from "../api/markets-intel.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const PUBLIC_DIR = path.resolve(process.cwd(), "public");
@@ -33,6 +34,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === "/api/health") return healthHandler(vReq, vRes);
   if (u.pathname === "/api/pools") return poolsHandler(vReq, vRes);
   if (u.pathname === "/api/analyze") return analyzeHandler(vReq, vRes);
+  if (u.pathname === "/api/markets-intel") return marketsIntelHandler(vReq, vRes);
 
   const filePath = path.join(PUBLIC_DIR, u.pathname === "/" ? "index.html" : u.pathname);
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {

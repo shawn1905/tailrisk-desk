@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  analyzePerpBasis,
+  analyzeRwaAsset,
   auditExecutionSlippage,
   computeVolAndDrawdown,
   concentratedIl,
@@ -9,6 +11,7 @@ import {
   inferFeeTierBps,
   simulateLpPosition,
   type OhlcvCandle,
+  type PerpTicker,
   type PoolSnapshot,
   type TradeRecord,
 } from "../src/quant.js";
@@ -148,4 +151,70 @@ test("risk guardrails flag thin TVL and new pools as AVOID", () => {
   assert.equal(risk.verdict, "AVOID");
   assert.ok(risk.flags.some((f) => f.code === "THIN_TVL"));
   assert.ok(risk.flags.some((f) => f.code === "NEW_POOL"));
+});
+
+test("perpetual funding & basis monitor computes annualized carry and divergence alert", () => {
+  const tickers: PerpTicker[] = [
+    {
+      market: "Binance (Futures)",
+      symbol: "SOLUSDT",
+      indexId: "SOL",
+      price: 100.5,
+      indexPrice: 100.0,
+      basisPct: 0.5,
+      fundingRate8hPct: 0.015, // 16.425% ann
+      openInterestUsd: 500_000_000,
+      volume24hUsd: 2_000_000_000,
+    },
+    {
+      market: "Gate (Futures)",
+      symbol: "SOL_USDT",
+      indexId: "SOL",
+      price: 99.9,
+      indexPrice: 100.0,
+      basisPct: -0.1,
+      fundingRate8hPct: -0.01, // -10.95% ann
+      openInterestUsd: 200_000_000,
+      volume24hUsd: 800_000_000,
+    },
+  ];
+  const summary = analyzePerpBasis("SOL", tickers);
+  assert.equal(summary.venuesAnalyzed, 2);
+  assert.equal(summary.divergenceAlert, true);
+  assert.ok(summary.fundingSpreadAnnPct > 25);
+  assert.equal(summary.rows[0].basisBps, 50);
+  assert.equal(summary.rows[0].hedgeSignal, "SHORT_PERP_EARN");
+  assert.equal(summary.rows[1].hedgeSignal, "LONG_PERP_EARN");
+});
+
+test("Solana RWA asset analyzer computes peer dispersion and liquidity depth", () => {
+  const mkPool = (addr: string, price: number, tvl: number): PoolSnapshot => ({
+    address: addr,
+    name: "NVDAx / USDC",
+    dex: "raydium-clmm",
+    baseSymbol: "NVDAx",
+    quoteSymbol: "USDC",
+    baseAddress: "NvdaxMint",
+    quoteAddress: "UsdcMint",
+    priceUsd: price,
+    reserveUsd: tvl,
+    volume24hUsd: tvl * 0.4,
+    priceChange24hPct: 1.2,
+    feeTierBps: 5,
+    poolCreatedAt: "2025-06-01T00:00:00Z",
+    buys24h: 100,
+    sells24h: 90,
+    buyers24h: 50,
+    sellers24h: 45,
+    uniqueTraders24h: 85,
+  });
+  const res = analyzeRwaAsset("NVDAx", "Tokenized Stock", [
+    mkPool("Pool1", 134.5, 2_400_000),
+    mkPool("Pool2", 134.0, 400_000),
+    mkPool("Pool3", 133.9, 150_000),
+  ]);
+  assert.ok(res !== null);
+  assert.equal(res!.liquidityStatus, "DEEP");
+  assert.equal(res!.medianPeerPriceUsd, 134);
+  assert.ok(res!.premiumDiscountBps > 30);
 });

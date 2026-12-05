@@ -120,6 +120,9 @@
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
     .status-line { margin-top: 12px; font-size: 13px; color: var(--muted); font-family: var(--mono); }
+    .tabs { margin-top: 16px; display: flex; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab-btn { background: var(--panel); color: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .tab-btn.active { color: #fff; border-color: var(--green); background: rgba(20,241,149,.12); }
     footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
   </style>
 </head>
@@ -131,15 +134,22 @@
         <p>Quantitative LP Fee-vs-IL Backtester, Concentrated Liquidity Stress Matrix &amp; On-Chain Swap Slippage Auditor</p>
       </div>
       <div style="display:flex; gap:10px; align-items:center;">
+        <button class="btn sm" id="exportBtn" onclick="exportCsvReport()">Export CSV Report</button>
         <button class="btn" id="walletBtn" onclick="connectSolanaWallet()">Connect Solana Wallet</button>
         <a class="btn sm" href="/api/health" target="_blank">API Health</a>
       </div>
     </header>
 
-    <div class="controls">
+    <div class="tabs">
+      <button class="tab-btn active" id="tabLpBtn" onclick="switchTab('lp')">1. Solana LP &amp; Slippage Desk</button>
+      <button class="tab-btn" id="tabRwaBtn" onclick="switchTab('rwa')">2. Solana RWA (Tokenized Stocks) &amp; Funding Basis</button>
+    </div>
+
+    <div id="tab-lp">
+    <div class="controls" style="grid-template-columns: 1.4fr 0.9fr 0.9fr 0.75fr 0.9fr 1fr auto;">
       <div>
         <label>Search Solana Token or Pool</label>
-        <input id="searchInput" value="SOL" placeholder="e.g. SOL, JUP, BONK, RAY, WIF or pool address" />
+        <input id="searchInput" value="SOL" placeholder="e.g. SOL, JUP, NVDAx, BONK, RAY or pool address" />
       </div>
       <div>
         <label>LP Position (USD)</label>
@@ -148,6 +158,10 @@
       <div>
         <label>CLMM Range (±% | 0=Full)</label>
         <input id="rangeInput" type="number" value="15" min="0" max="90" step="5" />
+      </div>
+      <div>
+        <label>Fee (bps)</label>
+        <input id="feeInput" type="number" placeholder="Auto" min="1" max="500" />
       </div>
       <div>
         <label>Lookback Window</label>
@@ -171,9 +185,9 @@
       <button class="btn sm" onclick="quickSearch('SOL')">SOL / USDC</button>
       <button class="btn sm" onclick="quickSearch('JUP')">JUP</button>
       <button class="btn sm" onclick="quickSearch('RAY')">RAY</button>
+      <button class="btn sm" onclick="quickSearch('NVDAx')">NVDAx (RWA)</button>
+      <button class="btn sm" onclick="quickSearch('SPYx')">SPYx (ETF)</button>
       <button class="btn sm" onclick="quickSearch('BONK')">BONK</button>
-      <button class="btn sm" onclick="quickSearch('WIF')">WIF</button>
-      <button class="btn sm" onclick="quickSearch('PENGU')">PENGU</button>
     </div>
 
     <div id="poolStrip" class="pool-strip"></div>
@@ -230,6 +244,42 @@
         </div>
       </div>
     </div>
+    </div>
+
+    <div id="tab-rwa" style="display:none; margin-top:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div class="status-line" id="rwaStatusLine" style="margin:0;">Click to load live Solana Tokenized Stocks (xStocks) &amp; Perpetual Funding Basis...</div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn sm" onclick="loadMarketsIntel('SOL')">SOL Perps</button>
+          <button class="btn sm" onclick="loadMarketsIntel('BTC')">BTC Perps</button>
+          <button class="btn sm" onclick="loadMarketsIntel('ETH')">ETH Perps</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h2>Solana Tokenized Stocks &amp; RWA Liquidity Board <span>Click any asset to run full LP &amp; Slippage Stress Test</span></h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr><th>Asset</th><th>Category</th><th>Top Solana Pool</th><th>Spot ($)</th><th>Peer Median ($)</th><th>Dispersion (bps)</th><th>TVL</th><th>24h Vol</th><th>Depth</th></tr>
+            </thead>
+            <tbody id="rwaBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Perpetual Funding &amp; Basis Monitor <span id="perpMeta"></span></h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr><th>Venue</th><th>Contract</th><th>Perp ($)</th><th>Index ($)</th><th>Basis (bps)</th><th>8h Funding</th><th>Ann. Carry</th><th>Open Interest</th><th>LP Hedge Signal</th></tr>
+            </thead>
+            <tbody id="perpBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
 
     <footer>
       <div>Built for <strong>Long Tail: CoinGecko API Hackathon on Solana</strong> (Trading &amp; Financial Markets Track) — Zero fabricated data; 100% live CoinGecko Onchain OHLCV, pools &amp; trades.</div>
@@ -240,6 +290,85 @@
   <script>
     let currentPools = [];
     let selectedPoolAddr = "";
+    let lastAnalysisData = null;
+    let rwaLoaded = false;
+
+    function switchTab(tab) {
+      document.getElementById("tab-lp").style.display = tab === "lp" ? "block" : "none";
+      document.getElementById("tab-rwa").style.display = tab === "rwa" ? "block" : "none";
+      document.getElementById("tabLpBtn").classList.toggle("active", tab === "lp");
+      document.getElementById("tabRwaBtn").classList.toggle("active", tab === "rwa");
+      if (tab === "rwa" && !rwaLoaded) loadMarketsIntel("SOL");
+    }
+
+    async function loadMarketsIntel(asset) {
+      const st = document.getElementById("rwaStatusLine");
+      st.textContent = `Fetching live Solana RWA pools & ${asset} perpetual funding/basis from CoinGecko API...`;
+      try {
+        const res = await fetch(`/api/markets-intel?asset=${encodeURIComponent(asset)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to load market intel");
+        rwaLoaded = true;
+        st.textContent = `Live RWA & ${data.asset} Perp Basis updated at ${new Date(data.generatedAt).toLocaleTimeString()} · ${data.rwaAssets.length} Solana RWA markets · ${data.fundingBasis.venuesAnalyzed} perp venues.`;
+
+        document.getElementById("rwaBody").innerHTML = (data.rwaAssets || []).map((r) => `
+          <tr style="cursor:pointer;" onclick="jumpToPool('${r.topPoolAddress}', '${r.ticker}')">
+            <td><strong>${r.ticker}</strong></td>
+            <td>${r.category}</td>
+            <td>${r.topPoolName} <span style="color:var(--muted)">(${r.dex})</span></td>
+            <td>${fmtPrice(r.priceUsd)}</td>
+            <td>${fmtPrice(r.medianPeerPriceUsd)}</td>
+            <td class="${Math.abs(r.premiumDiscountBps) > 30 ? 'warn' : 'pos'}">${r.premiumDiscountBps > 0 ? '+' : ''}${r.premiumDiscountBps}</td>
+            <td>${fmtUsd(r.reserveUsd)}</td>
+            <td>${fmtUsd(r.volume24hUsd)}</td>
+            <td class="${r.liquidityStatus === 'DEEP' ? 'pos' : r.liquidityStatus === 'MODERATE' ? 'warn' : 'neg'}">${r.liquidityStatus}</td>
+          </tr>
+        `).join("") || '<tr><td colspan="9" style="text-align:center;color:var(--muted);">No RWA pools returned</td></tr>';
+
+        const fb = data.fundingBasis;
+        document.getElementById("perpMeta").textContent =
+          `${fb.asset} OI-Weighted Carry: ${fb.weightedFundingAnnPct}% ann. · Cross-Venue Spread: ${fb.fundingSpreadAnnPct}% ${fb.divergenceAlert ? '⚠️ DIVERGENCE' : ''}`;
+        document.getElementById("perpBody").innerHTML = (fb.rows || []).map((r) => `
+          <tr>
+            <td>${r.market}</td>
+            <td>${r.symbol}</td>
+            <td>${fmtPrice(r.price)}</td>
+            <td>${fmtPrice(r.indexPrice)}</td>
+            <td class="${Math.abs(r.basisBps) > 25 ? 'warn' : ''}">${r.basisBps > 0 ? '+' : ''}${r.basisBps}</td>
+            <td>${r.fundingRate8hPct.toFixed(4)}%</td>
+            <td class="${r.annualizedFundingPct >= 0 ? 'pos' : 'neg'}">${r.annualizedFundingPct > 0 ? '+' : ''}${r.annualizedFundingPct}%</td>
+            <td>${fmtUsd(r.openInterestUsd)}</td>
+            <td class="${r.hedgeSignal === 'NEUTRAL' ? '' : 'pos'}">${r.hedgeSignal}</td>
+          </tr>
+        `).join("") || '<tr><td colspan="9" style="text-align:center;color:var(--muted);">No perpetual venues returned</td></tr>';
+      } catch (e) {
+        st.textContent = "Error: " + e.message;
+      }
+    }
+
+    function jumpToPool(addr, ticker) {
+      document.getElementById("searchInput").value = ticker;
+      selectedPoolAddr = addr;
+      switchTab("lp");
+      analyzePool(addr);
+    }
+
+    function exportCsvReport() {
+      if (!lastAnalysisData) { alert("Analyze a pool first."); return; }
+      const { pool, simulation: sim, risk } = lastAnalysisData;
+      const lines = [
+        ["Pool", pool.name, "DEX", pool.dex, "Address", pool.address, "Verdict", `${risk.verdict} (${risk.score}/100)`].join(","),
+        ["PositionUSD", sim.positionUsd, "FeeBps", sim.feeTierBps, "RangePct", sim.rangeWidthPct, "EstFeeAPR%", sim.estimatedFeeAprPct, "IL%", sim.impermanentLossPct, "NetVsHODL_USD", sim.netVsHodlUsd].join(","),
+        "",
+        "ShockPct,ShockedPrice,FullRangeIL%,ClmmIL%,InRange,ClmmIL_USD,BreakEvenFeeDays",
+        ...sim.stressMatrix.map((r) => [r.shockPct, r.shockedPrice, r.fullRangeIlPct, r.clmmIlPct, r.inRangeAfterShock, r.clmmIlUsd, r.breakEvenFeeDays ?? ""].join(",")),
+      ];
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `tailrisk-${pool.baseSymbol.toLowerCase()}-${pool.quoteSymbol.toLowerCase()}.csv`;
+      a.click();
+    }
 
     const fmtUsd = (n) => {
       if (!Number.isFinite(n)) return "$0";
@@ -328,16 +457,19 @@
       const status = document.getElementById("statusLine");
       const posUsd = document.getElementById("posInput").value || "10000";
       const rangePct = document.getElementById("rangeInput").value || "15";
+      const feeBps = document.getElementById("feeInput").value.trim();
       const hours = document.getElementById("hoursInput").value || "168";
       const wallet = document.getElementById("walletInput").value.trim();
 
       status.textContent = `Running live OHLCV backtest, CLMM IL stress matrix & swap slippage audit on ${addr.slice(0, 8)}...`;
       try {
         const qs = new URLSearchParams({ pool: addr, positionUsd: posUsd, rangeWidthPct: rangePct, hours });
+        if (feeBps) qs.set("feeTierBps", feeBps);
         if (wallet) qs.set("wallet", wallet);
         const res = await fetch(`/api/analyze?${qs.toString()}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Analysis failed");
+        lastAnalysisData = data;
         renderDashboard(data);
         status.textContent = `Live snapshot updated at ${new Date(data.generatedAt).toLocaleTimeString()} · ${data.simulation.candlesUsed} hourly CoinGecko OHLCV candles · ${data.executionAudit.tradesAnalyzed} real Solana swaps audited.`;
       } catch (e) {

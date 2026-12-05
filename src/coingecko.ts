@@ -1,6 +1,7 @@
 import {
   inferFeeTierBps,
   type OhlcvCandle,
+  type PerpTicker,
   type PoolSnapshot,
   type TradeRecord,
 } from "./quant.js";
@@ -196,4 +197,43 @@ export async function fetchTokenPools(tokenAddress: string): Promise<PoolSnapsho
     .map(parsePool)
     .filter((p) => p.address && p.reserveUsd > 0)
     .sort((a, b) => b.volume24hUsd - a.volume24hUsd);
+}
+
+export async function fetchPerpDerivatives(asset = "SOL"): Promise<PerpTicker[]> {
+  const rows = await cgFetch<
+    Array<{
+      market?: string;
+      symbol?: string;
+      index_id?: string;
+      contract_type?: string;
+      price?: string | number;
+      index?: string | number;
+      basis?: string | number;
+      funding_rate?: string | number | null;
+      open_interest?: string | number | null;
+      volume_24h?: string | number | null;
+    }>
+  >("/derivatives?include_tickers=unexpired");
+
+  const target = asset.toUpperCase();
+  return (rows ?? [])
+    .filter(
+      (r) =>
+        r.contract_type === "perpetual" &&
+        String(r.index_id ?? "").toUpperCase() === target &&
+        r.funding_rate !== null &&
+        r.funding_rate !== undefined,
+    )
+    .map((r) => ({
+      market: String(r.market ?? "Unknown"),
+      symbol: String(r.symbol ?? ""),
+      indexId: target,
+      price: Number(r.price ?? 0) || 0,
+      indexPrice: Number(r.index ?? 0) || 0,
+      basisPct: Number(r.basis ?? 0) || 0,
+      fundingRate8hPct: Number(r.funding_rate ?? 0) || 0,
+      openInterestUsd: Number(r.open_interest ?? 0) || 0,
+      volume24hUsd: Number(r.volume_24h ?? 0) || 0,
+    }))
+    .filter((t) => t.price > 0 && t.openInterestUsd > 0);
 }
